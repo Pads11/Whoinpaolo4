@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>เกม ท่านนี้คือผู้ใด/แอปเทรนนิ่ง (มือถือเท่านั้น)</title>
+<style>
+  :root {
+    --bg:#fff; --fg:#111; --muted:#6b7280; --accent:#2563eb; --border:#e5e7eb;
+    --correct:#16a34a; --wrong:#dc2626;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  .app{max-width:720px;margin:0 auto;padding:16px}
+  .header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+  .brand{font-weight:700}
+  .tabs{display:flex;gap:8px}
+  .tab{border:1px solid var(--border);padding:8px 12px;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:14px}
+  .tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .card{border:1px solid var(--border);border-radius:12px;padding:16px;background:#fff}
+  .image{width:100%;max-height:260px;object-fit:cover;border-radius:8px;margin-bottom:12px;border:1px solid var(--border)}
+  .choices{display:grid;gap:8px;margin-top:12px}
+  .choice{padding:12px;border:1px solid var(--border);border-radius:8px;background:#f9fafb;cursor:pointer;text-align:left}
+  .choice:hover{background:#f3f4f6}
+  .choice.selected{outline:2px solid var(--accent)}
+  .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+  .btn{padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:#111827;color:#fff;cursor:pointer}
+  .btn.secondary{background:#f8fafc;color:#111827}
+  .btn.danger{background:var(--wrong);color:#fff}
+  .btn.ghost{background:#fff}
+  .btn:disabled{opacity:.6;cursor:not-allowed}
+  .progress{width:100%;height:10px;background:#f3f4f6;border-radius:999px;overflow:hidden;margin:12px 0 20px;border:1px solid var(--border)}
+  .progress>div{height:100%;background:var(--accent)}
+  .meta{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;margin-top:8px}
+  .list{display:grid;gap:8px;margin-top:12px}
+  .row{border:1px solid var(--border);border-radius:8px;padding:12px;display:grid;gap:8px}
+  .row-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .input,.textarea,.file{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:#fff}
+  .textarea{min-height:88px;resize:vertical}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  @media (max-width:520px){.grid-2{grid-template-columns:1fr}}
+  .kbd{font-family:ui-monospace,Menlo,monospace;border:1px solid var(--border);border-radius:6px;padding:2px 6px;background:#f8fafc;font-size:12px}
+  .footer-note{margin-top:12px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="brand">เกม ท่านนี้คือผู้ใด/แอปเทรนนิ่ง</div>
+    <nav class="tabs">
+      <button id="tab-quiz" class="tab active">แบบทดสอบ</button>
+      <button id="tab-admin" class="tab" style="display:none"">จัดการข้อสอบ</button>
+    </nav>
+  </header>
+
+  <main id="view-quiz"></main>
+  <main id="view-admin" style="display:none"></main>
+
+  <div class="footer-note">เคล็ดลับ: ความคืบหน้าและคำถามจะถูกบันทึกไว้ในเบราว์เซอร์ของมือถือเครื่องนี้ (localStorage)</div>
+</div>
+
+<script>
+/*** ---------- Storage Keys ---------- ***/
+const LS_QUESTIONS = 'qa.questions.v1';
+const LS_PROGRESS  = 'qa.progress.v1';
+
+/*** ---------- Default Questions (edit these if you like) ---------- ***/
+const DEFAULT_QUESTIONS = [
+  {
+    id: 'q1',
+    text: 'What is the capital of France?',
+    choices: ['Berlin','Madrid','Paris','Rome'],
+    correctIndex: 2,
+    imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg'
+  },
+  {
+    id: 'q2',
+    text: 'Which planet is known as the Red Planet?',
+    choices: ['Earth','Mars','Jupiter','Venus'],
+    correctIndex: 1
+  },
+  {
+    id: 'q3',
+    text: 'Identify this animal.',
+    choices: ['Koala','Giant Panda','Raccoon','Red Panda'],
+    correctIndex: 1,
+    imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/0/0f/Grosser_Panda.JPG'
+  },
+  {
+    id: 'q4',
+    text: 'What does HTTP stand for?',
+    choices: [
+      'HyperText Transfer Protocol',
+      'High Transfer Text Program',
+      'Hyperlink Text Transmission Process',
+      'Home Tool Transfer Protocol'
+    ],
+    correctIndex: 0
+  }
+];
+
+/*** ---------- State ---------- ***/
+let state = {
+  tab: 'quiz',
+  questions: [],
+  loaded: false,
+  quiz: {
+    idx: 0,
+    answers: [],
+    finished: false,
+    idsSignature: ''
+  },
+  // admin form draft
+  form: emptyForm(),
+  editingIndex: null
+};
+
+/*** ---------- Utils ---------- ***/
+function $(sel){ return document.querySelector(sel); }
+function el(tag, attrs={}, children=[]){
+  const node = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs)){
+    if (k === 'class') node.className = v;
+    else if (k === 'for') node.htmlFor = v;
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+    else if (k === 'html') node.innerHTML = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of (Array.isArray(children)?children:[children])){
+    if (c == null) continue;
+    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return node;
+}
+function randomId(){ return 'q_' + Math.random().toString(36).slice(2,10) + Date.now().toString(36).slice(-4); }
+function clone(x){ return JSON.parse(JSON.stringify(x)); }
+function fileToDataURL(file){ return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); }); }
+
+/*** ---------- Load / Save ---------- ***/
+function loadQuestions(){
+  try{
+    const raw = localStorage.getItem(LS_QUESTIONS);
+    if (!raw) return clone(DEFAULT_QUESTIONS);
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : clone(DEFAULT_QUESTIONS);
+  }catch{ return clone(DEFAULT_QUESTIONS); }
+}
+function saveQuestions(arr){
+  localStorage.setItem(LS_QUESTIONS, JSON.stringify(arr));
+}
+function questionsSignature(arr){ return arr.map(q=>q.id).join('|'); }
+
+function loadProgress(currentIdsSig){
+  try{
+    const raw = localStorage.getItem(LS_PROGRESS);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (p?.idsSignature !== currentIdsSig) return null;
+    return p;
+  }catch{ return null; }
+}
+function saveProgress(p){ localStorage.setItem(LS_PROGRESS, JSON.stringify(p)); }
+
+/*** ---------- Initialization ---------- ***/
+function init(){
+  state.questions = loadQuestions();
+  const sig = questionsSignature(state.questions);
+  const saved = loadProgress(sig);
+  state.quiz = saved ?? {
+    idx: 0,
+    answers: Array(state.questions.length).fill(null),
+    finished: false,
+    idsSignature: sig
+  };
+  state.loaded = true;
+  render();
+}
+
+/*** ---------- Tabs ---------- ***/
+$('#tab-quiz').addEventListener('click', ()=>{ state.tab='quiz'; renderTabs(); render(); });
+$('#tab-admin').addEventListener('click', ()=>{ state.tab='admin'; renderTabs(); render(); });
+function renderTabs(){
+  $('#tab-quiz').classList.toggle('active', state.tab==='quiz');
+  $('#tab-admin').classList.toggle('active', state.tab==='admin');
+  $('#view-quiz').style.display = state.tab==='quiz' ? '' : 'none';
+  $('#view-admin').style.display = state.tab==='admin' ? '' : 'none';
+}
+
+/*** ---------- Quiz View ---------- ***/
+function renderQuiz(){
+  const root = $('#view-quiz');
+  root.innerHTML = '';
+  const qs = validQuestions(state.questions);
+  if (qs.length === 0){
+    root.appendChild(el('div',{class:'card'},'ยังไม่มีคำถามที่ใช้ได้ โปรดเพิ่มคำถามในเมนูจัดการข้อสอบ'));
+    return;
+  }
+  // if dataset changed length, normalize answers
+  if (state.quiz.answers.length !== qs.length){
+    state.quiz.answers = Array(qs.length).fill(null);
+    state.quiz.idx = 0;
+    state.quiz.finished = false;
+    state.quiz.idsSignature = questionsSignature(qs);
+    saveProgress(state.quiz);
+  }
+
+  const total = qs.length;
+  const idx = Math.max(0, Math.min(state.quiz.idx, total-1));
+  const current = qs[idx];
+  const selected = state.quiz.answers[idx];
+  const progressPct = Math.round((Math.min(idx, total - 1) / total) * 100);
+  const answeredCount = state.quiz.answers.filter(a=>a !== null).length;
+
+  if (!state.quiz.finished){
+    // progress
+    root.appendChild(el('div',{class:'progress'}, el('div',{style:`width:${progressPct}%`})));
+ 
+    // card
+    const card = el('div',{class:'card'});
+    if (current.imageUrl || current.imageData){
+      const src = current.imageUrl && current.imageUrl.trim() ? current.imageUrl : (current.imageData || '');
+      if (src) card.appendChild(el('img',{class:'image',src,alt:'รูปภาพคำถาม'}));
+    }
+    card.appendChild(el('h2',{html:current.text,style:'margin:0 0 8px 0'}));
+    const choicesWrap = el('div',{class:'choices'});
+    current.choices.forEach((c,i)=>{
+      const btn = el('button',{class:`choice ${selected===i?'selected':''}`});
+      btn.textContent = c;
+      btn.addEventListener('click', ()=>{
+        state.quiz.answers[idx] = i;
+        saveProgress(state.quiz);
+        renderQuiz();
+      });
+      choicesWrap.appendChild(btn);
+    });
+    card.appendChild(choicesWrap);
+    root.appendChild(card);
+
+    // actions
+    const actions = el('div',{class:'actions'},[
+      button('ย้อนกลับ','secondary',()=>{ if (state.quiz.idx>0){ state.quiz.idx--; saveProgress(state.quiz); renderQuiz(); }}),
+      button(idx===total-1?'เสร็จสิ้น':'ถัดไป','',()=>{
+        if (state.quiz.answers[idx] === null) return;
+        if (idx < total-1){ state.quiz.idx++; }
+        else { state.quiz.finished = true; }
+        saveProgress(state.quiz); renderQuiz();
+      }, state.quiz.answers[idx]===null),
+      button('รีเซ็ตความคืบหน้า','ghost',()=>{ resetProgress(qs); renderQuiz(); })
+    ]);
+    root.appendChild(actions);
+
+    // meta
+    root.appendChild(
+      el('div',{class:'meta'},[
+        el('span',{},`คำถาม ${idx+1} / ${total}`),
+        el('span',{},`ตอบแล้ว: ${answeredCount}`)
+      ])
+    );
+  } else {
+    // score view
+    let s=0; for (let i=0;i<qs.length;i++){ if (state.quiz.answers[i]===qs[i].correctIndex) s++; }
+    const pct = Math.round((s/qs.length)*100);
+    const card = el('div',{class:'card'});
+    card.appendChild(el('h2',{style:'margin-top:0'},'คะแนน'));
+    card.appendChild(el('p',{style:'font-size:18px;margin:8px 0'},[
+      el('strong',{},String(s)), ` / ${qs.length} correct (`, el('strong',{},`${pct}%`), ')'
+    ]));
+
+    const actions = el('div',{class:'actions'},[
+      button('ทบทวน','',()=>{ state.quiz.finished=false; saveProgress(state.quiz); renderQuiz(); }),
+      button('เริ่มใหม่','secondary',()=>{ resetProgress(qs); renderQuiz(); })
+    ]);
+    card.appendChild(actions);
+
+    const list = el('div',{class:'list',style:'margin-top:12px'});
+    qs.forEach((q,i)=>{
+      const row = el('div',{class:'row'});
+      const userPick = state.quiz.answers[i];
+      const isถูกต้อง = userPick === q.correctIndex;
+      const head = el('div',{class:'row-head'},[
+        el('strong',{},`Q${i+1}.`),
+        el('span',{style:`color:${isถูกต้อง?'var(--correct)':'var(--wrong)'}`}, isถูกต้อง?'ถูกต้อง':'ผิด')
+      ]);
+      row.appendChild(head);
+      row.appendChild(el('div',{},q.text));
+      if (q.imageUrl || q.imageData){
+        const src = q.imageUrl && q.imageUrl.trim() ? q.imageUrl : (q.imageData||'');
+        if (src) row.appendChild(el('img',{class:'image',src,alt:'ภาพประกอบสำหรับทบทวน',style:'max-height:160px'}));
+      }
+      row.appendChild(el('div',{style:'font-size:14px'},[
+        el('div',{},`คำตอบของคุณ: ${userPick!==null ? q.choices[userPick] : '(ยังไม่ตอบ)'}`),
+        el('div',{},['คำตอบที่ถูกต้อง: ', el('strong',{}, q.choices[q.correctIndex])])
+      ]));
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    root.appendChild(card);
+  }
+}
+
+function validQuestions(arr){
+  return (arr||[]).filter(q =>
+    Array.isArray(q.choices) &&
+    q.choices.length >= 4 &&
+    Number.isInteger(q.correctIndex) &&
+    q.correctIndex >=0 &&
+    q.correctIndex < q.choices.length
+  );
+}
+function resetProgress(qs){
+  state.quiz = {
+    idx: 0,
+    answers: Array(qs.length).fill(null),
+    finished: false,
+    idsSignature: questionsSignature(qs)
+  };
+  saveProgress(state.quiz);
+}
+function button(text, variant, onClick, disabled=false){
+  const b = el('button',{class:`btn ${variant||''}`},text);
+  if (onClick) b.addEventListener('click', onClick);
+  if (disabled) b.disabled = true;
+  return b;
+}
+
+/*** ---------- Admin View ---------- ***/
+function emptyForm(){
+  return { id: randomId(), text:'', choices:['','','',''], correctIndex:0, imageUrl:'', imageData:'' };
+}
+function toQuestion(form){
+  return {
+    id: form.id || randomId(),
+    text: String(form.text||'').trim(),
+    choices: form.choices.map(c=>String(c)),
+    correctIndex: Number.isInteger(form.correctIndex)? form.correctIndex : 0,
+    imageUrl: (form.imageUrl||'').trim(),
+    imageData: form.imageData || ''
+  };
+}
+function fromQuestion(q){
+  return {
+    id: q.id || randomId(),
+    text: q.text || '',
+    choices: Array.isArray(q.choices)? q.choices.slice() : ['','','',''],
+    correctIndex: Number.isInteger(q.correctIndex)? q.correctIndex : 0,
+    imageUrl: q.imageUrl || '',
+    imageData: q.imageData || ''
+  };
+}
+function validateForm(form){
+  if (!form.text.trim()) return 'กรุณากรอกข้อความคำถาม';
+  if (!Array.isArray(form.choices) || form.choices.length < 4) return 'ต้องมีตัวเลือกอย่างน้อย 4 ตัวเลือก';
+  if (!form.choices.every(c => String(c).trim() !== '')) return 'ตัวเลือกต้องไม่เป็นค่าว่าง';
+  if (!Number.isInteger(form.correctIndex) || form.correctIndex<0 || form.correctIndex>=form.choices.length) return 'ตำแหน่งคำตอบที่ถูกต้องไม่ถูกต้อง';
+  return null;
+}
+
+function renderAdmin(){
+  const root = $('#view-admin');
+  root.innerHTML = '';
+  const wrap = el('div',{class:'card'});
+  wrap.appendChild(el('h2',{style:'margin-top:0'}, 'Admin'));
+
+  wrap.appendChild(el('p',{class:'footer-note'},
+    'เพิ่ม แก้ไข ลบคำถาม การเปลี่ยนแปลงจะถูกบันทึกเฉพาะในมือถือเครื่องนี้ (localStorage) และสามารถส่งออก/นำเข้าเพื่อสำรองข้อมูลได้'
+  ));
+
+  // Form
+  const formBox = el('div',{class:'row'});
+  formBox.appendChild(el('div',{class:'row-head'}, el('strong',{}, state.editingIndex===null?'เพิ่มคำถามใหม่':`แก้ไขคำถาม #${state.editingIndex+1}`)));
+
+  // Text
+  formBox.appendChild(el('label',{},'ข้อความคำถาม'));
+  const ta = el('textarea',{class:'textarea'});
+  ta.value = state.form.text;
+  ta.addEventListener('input', e=>{ state.form.text = e.target.value; });
+  formBox.appendChild(ta);
+
+  // Image URL + Upload
+  const g2 = el('div',{class:'grid-2'});
+  const urlBox = el('div');
+  urlBox.appendChild(el('label',{},'ลิงก์รูปภาพ (ไม่บังคับ)'));
+  const urlInput = el('input',{class:'input',placeholder:'https:// ...'});
+  urlInput.value = state.form.imageUrl;
+  urlInput.addEventListener('input', e=>{ state.form.imageUrl = e.target.value; });
+  urlBox.appendChild(urlInput);
+  g2.appendChild(urlBox);
+
+  const upBox = el('div');
+  upBox.appendChild(el('label',{},'หรืออัปโหลดรูปภาพ (เก็บเฉพาะในเครื่อง)'));
+  const fileInput = el('input',{class:'file',type:'file',accept:'image/*'});
+  fileInput.addEventListener('change', async (e)=>{
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const dataUrl = await fileToDataURL(f);
+    state.form.imageData = dataUrl;
+  });
+  upBox.appendChild(fileInput);
+  g2.appendChild(upBox);
+  formBox.appendChild(g2);
+
+  formBox.appendChild(el('div',{class:'footer-note'},'หากใส่ทั้งลิงก์และอัปโหลดรูป ระบบจะใช้ลิงก์เป็นหลัก'));
+
+  // Choices
+  formBox.appendChild(el('label',{},'ตัวเลือก (อย่างน้อย 4 ตัวเลือก)'));
+  const list = el('div',{class:'list'});
+  state.form.choices.forEach((c,i)=>{
+    const row = el('div',{class:'grid-2'});
+    const inp = el('input',{class:'input',placeholder:`Choice ${i+1}`});
+    inp.value = c; inp.addEventListener('input', e=>{ state.form.choices[i] = e.target.value; });
+
+    const btns = el('div',{style:'display:flex;gap:8px'});
+    const mark = button(state.form.correctIndex===i?'ถูกต้อง ✓':'ทำเป็นคำตอบที่ถูกต้อง', state.form.correctIndex===i?'':'secondary', ()=>{ state.form.correctIndex = i; renderAdmin(); });
+    const rm = button('ลบ','secondary', ()=>{
+      if (state.form.choices.length<=4) return;
+      state.form.choices.splice(i,1);
+      if (i === state.form.correctIndex) state.form.correctIndex = 0;
+      if (i < state.form.correctIndex) state.form.correctIndex -= 1;
+      renderAdmin();
+    }, state.form.choices.length<=4);
+
+    btns.appendChild(mark); btns.appendChild(rm);
+    row.appendChild(inp); row.appendChild(btns);
+    list.appendChild(row);
+  });
+  formBox.appendChild(list);
+
+  const addChoiceBtn = button('+ เพิ่มตัวเลือก','secondary',()=>{ state.form.choices.push(''); renderAdmin(); });
+  formBox.appendChild(el('div',{class:'actions'}, addChoiceBtn));
+
+  const saveBtn = button(state.editingIndex===null?'เพิ่มคำถาม':'บันทึกการแก้ไข','',()=>{
+    const err = validateForm(state.form); if (err){ alert(err); return; }
+    const q = toQuestion(state.form);
+    const arr = clone(state.questions);
+    if (state.editingIndex===null) arr.push(q);
+    else arr[state.editingIndex] = q;
+    state.questions = arr; saveQuestions(arr);
+    // reset progress because dataset changed
+    resetProgress(validQuestions(arr));
+    state.form = emptyForm(); state.editingIndex = null; renderAdmin();
+  });
+  const cancelBtn = button('ยกเลิก','secondary',()=>{ state.form = emptyForm(); state.editingIndex = null; renderAdmin(); });
+  formBox.appendChild(el('div',{class:'actions'},[saveBtn,cancelBtn]));
+
+  wrap.appendChild(formBox);
+
+  // List of questions
+  const header = el('div',{class:'row-head',style:'margin-top:12px'},[
+    el('strong',{},`รายการคำถามทั้งหมด (${state.questions.length})`),
+    el('div',{class:'actions'},[
+      button('ส่งออก JSON','secondary', exportJSON),
+      // Import
+      (()=>{ 
+        const lab = el('label',{class:'btn secondary',style:'cursor:pointer'},'นำเข้า JSON');
+        const fi = el('input',{type:'file',accept:'application/json',style:'display:none'});
+        fi.addEventListener('change', e=>{
+          const f = e.target.files?.[0]; if (!f) return;
+          const r = new FileReader();
+          r.onload = ()=>{
+            try{
+              const arr = JSON.parse(r.result);
+              if (!Array.isArray(arr)) throw new Error('รูปแบบ JSON ไม่ถูกต้อง');
+              for (const q of arr){
+                if (!q.id || !q.text || !Array.isArray(q.choices) || typeof q.correctIndex!=='number') {
+                  throw new Error('รายการคำถามไม่ถูกต้อง');
+                }
+              }
+              state.questions = arr; saveQuestions(arr);
+              resetProgress(validQuestions(arr));
+              alert('นำเข้าเรียบร้อย');
+              renderAdmin();
+            }catch(err){ alert('นำเข้าไม่สำเร็จ: '+err.message); }
+          };
+          r.readAsText(f);
+        });
+        lab.appendChild(fi);
+        lab.addEventListener('click', ()=>fi.click());
+        return lab;
+      })(),
+      button('คืนค่าเริ่มต้น','danger', ()=>{
+        if (!confirm('ต้องการคืนค่าเริ่มต้นและล้างการแก้ไขทั้งหมดหรือไม่?')) return;
+        state.questions = clone(DEFAULT_QUESTIONS); saveQuestions(state.questions);
+        resetProgress(validQuestions(state.questions));
+        alert('โหลดค่าเริ่มต้นเรียบร้อย');
+        renderAdmin();
+      })
+    ])
+  ]);
+  wrap.appendChild(header);
+
+  const listBox = el('div',{class:'list'});
+  state.questions.forEach((q,i)=>{
+    const row = el('div',{class:'row'});
+    row.appendChild(el('div',{class:'row-head'},[
+      el('strong',{},`#${i+1}`),
+      el('div',{class:'actions'},[
+        button('แก้ไข','secondary', ()=>{ state.editingIndex=i; state.form = fromQuestion(q); renderAdmin(); }),
+        button('ลบ','danger', ()=>{
+          if (!confirm('ต้องการลบคำถามนี้หรือไม่?')) return;
+          const arr = clone(state.questions);
+          arr.splice(i,1); state.questions = arr; saveQuestions(arr);
+          resetProgress(validQuestions(arr));
+          renderAdmin();
+        })
+      ])
+    ]));
+    row.appendChild(el('div',{style:'font-weight:600'}, q.text));
+    if (q.imageUrl || q.imageData){
+      const src = q.imageUrl && q.imageUrl.trim()? q.imageUrl : (q.imageData||'');
+      if (src) row.appendChild(el('img',{class:'image',src,alt:'ตัวอย่างภาพ',style:'max-height:140px'}));
+    }
+    const ol = el('ol',{style:'margin:0;padding-left:18px'});
+    q.choices.forEach((c,idx)=>{
+      const li = el('li',{style:'margin:4px 0'}, `${c}${idx===q.correctIndex?'  ← คำตอบที่ถูกต้อง':''}`);
+      ol.appendChild(li);
+    });
+    row.appendChild(ol);
+    listBox.appendChild(row);
+  });
+  wrap.appendChild(listBox);
+
+  root.appendChild(wrap);
+}
+
+function exportJSON(){
+  const data = JSON.stringify(state.questions, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'questions-export.json'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+/*** ---------- Render Root ---------- ***/
+function render(){
+  renderTabs();
+  if (state.tab==='quiz') renderQuiz();
+  else renderAdmin();
+}
+
+init();
+</script>
+</body>
+</html>
